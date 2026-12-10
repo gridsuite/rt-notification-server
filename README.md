@@ -13,7 +13,7 @@ The notifications only tell that an execution must be reloaded: the HTTP endpoin
 
 - Consume execution notifications from the `execution-notifications` RabbitMQ destination.
 - The input binding has no consumer group: each instance gets its own anonymous queue, so every instance receives every notification and forwards it to the websockets connected to it.
-- Broadcast notifications to all connected WebSocket clients. Each client has its own bounded buffer: a slow or broken client is closed (status `1013`) without slowing down the others, and is expected to reconnect and reload its state.
+- Broadcast `AUTO` notifications to all connected WebSocket clients. Deliver `MANUAL` notifications only to sessions whose `userId` handshake header (set by the authenticated gateway) matches the notification's `userId`. Each client has its own bounded buffer: a slow or broken client is closed (status `1013`) without slowing down the others, and is expected to reconnect and reload its state.
 - Send periodic WebSocket ping frames to keep client connections alive.
 
 ## Technical Stack
@@ -39,8 +39,10 @@ Messages have an empty body and the following headers:
 | `updateType`  | `EXECUTION_CREATED` \| `EXECUTION_UPDATED` \| `EXECUTION_DELETED` \| `EXECUTION_FAILED` |
 | `executionId` | identifier of the execution                                      |
 | `error`       | error message, only for `EXECUTION_FAILED`                       |
+| `userId`      | identifier of the user who started the execution                 |
+| `processType` | `AUTO` \| `MANUAL`                                      |
 
-Messages missing the `updateType` or `executionId` header are ignored.
+Messages missing `updateType`, `executionId`, supported `processType` or `userId` are ignored.
 
 ## WebSocket API
 
@@ -56,7 +58,9 @@ Each outbound text message is a JSON object with the notification headers:
 {
   "headers": {
     "updateType": "EXECUTION_UPDATED",
-    "executionId": "..."
+    "executionId": "...",
+    "userId": "user-1",
+    "processType": "MANUAL"
   }
 }
 ```
