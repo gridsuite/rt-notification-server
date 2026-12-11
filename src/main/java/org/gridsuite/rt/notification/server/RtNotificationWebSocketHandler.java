@@ -55,6 +55,10 @@ public class RtNotificationWebSocketHandler implements WebSocketHandler {
     static final String HEADER_UPDATE_TYPE = "updateType";
     static final String HEADER_EXECUTION_ID = "executionId";
     static final String HEADER_ERROR = "error";
+    static final String HEADER_USER_ID = "userId";
+    static final String HEADER_PROCESS_TYPE = "processType";
+    static final String PROCESS_TYPE_AUTO = "AUTO";
+    static final String PROCESS_TYPE_MANUAL = "MANUAL";
 
     private final ObjectMapper jacksonObjectMapper;
 
@@ -79,6 +83,9 @@ public class RtNotificationWebSocketHandler implements WebSocketHandler {
     }
 
     private void emit(Message<String> message) {
+        if (!isValid(message)) {
+            return;
+        }
         Sinks.EmitResult result = sink.tryEmitNext(message);
         if (result.isFailure() && result != Sinks.EmitResult.FAIL_ZERO_SUBSCRIBER) {
             LOGGER.warn("Execution notification not forwarded to websockets: {}", result);
@@ -88,9 +95,9 @@ public class RtNotificationWebSocketHandler implements WebSocketHandler {
     /**
      * map from the broker flux to the flux for one websocket client, extracting only relevant headers.
      */
-    private Flux<WebSocketMessage> notificationFlux(WebSocketSession webSocketSession) {
+    private Flux<WebSocketMessage> notificationFlux(WebSocketSession webSocketSession, String userId) {
         return sink.asFlux()
-                .filter(RtNotificationWebSocketHandler::isValid)
+                .filter(message -> isVisibleBy(message, userId))
                 .map(this::toJson)
                 .onBackpressureBuffer(sessionBufferSize, dropped -> closeSlowSession(webSocketSession))
                 .log(CATEGORY_WS_OUTPUT, Level.FINE)
@@ -108,7 +115,28 @@ public class RtNotificationWebSocketHandler implements WebSocketHandler {
             LOGGER.warn("Ignoring execution notification without '{}' or '{}' header: {}", HEADER_UPDATE_TYPE, HEADER_EXECUTION_ID, headers);
             return false;
         }
+        Object processType = headers.get(HEADER_PROCESS_TYPE);
+        if (!PROCESS_TYPE_AUTO.equals(processType) && !PROCESS_TYPE_MANUAL.equals(processType)) {
+            LOGGER.warn("Ignoring execution notification with missing or unsupported '{}' header: {}", HEADER_PROCESS_TYPE, headers);
+            return false;
+        }
+        Object userId = headers.get(HEADER_USER_ID);
+        if (!(userId instanceof String) || ((String) userId).isBlank()) {
+            LOGGER.warn("Ignoring execution notification without or with invalid '{}' header: {}", HEADER_USER_ID, headers);
+            return false;
+        }
         return true;
+    }
+
+    /**
+     * MANUAL executions are only notified to their owner; AUTO executions are sent to every client.
+     */
+    private static boolean isVisibleBy(Message<String> message, String userId) {
+        MessageHeaders headers = message.getHeaders();
+        if (PROCESS_TYPE_AUTO.equals(headers.get(HEADER_PROCESS_TYPE))) {
+            return true;
+        }
+        return userId != null && userId.equals(headers.get(HEADER_USER_ID));
     }
 
     private String toJson(Message<String> message) {
@@ -116,6 +144,8 @@ public class RtNotificationWebSocketHandler implements WebSocketHandler {
         Map<String, String> resHeaders = new HashMap<>();
         resHeaders.put(HEADER_UPDATE_TYPE, Objects.toString(headers.get(HEADER_UPDATE_TYPE)));
         resHeaders.put(HEADER_EXECUTION_ID, Objects.toString(headers.get(HEADER_EXECUTION_ID)));
+        resHeaders.put(HEADER_PROCESS_TYPE, Objects.toString(headers.get(HEADER_PROCESS_TYPE)));
+        resHeaders.put(HEADER_USER_ID, Objects.toString(headers.get(HEADER_USER_ID)));
         if (headers.get(HEADER_ERROR) != null) {
             resHeaders.put(HEADER_ERROR, Objects.toString(headers.get(HEADER_ERROR)));
         }
@@ -136,8 +166,9 @@ public class RtNotificationWebSocketHandler implements WebSocketHandler {
 
     @Override
     public Mono<Void> handle(WebSocketSession webSocketSession) {
+        String userId = webSocketSession.getHandshakeInfo().getHeaders().getFirst(HEADER_USER_ID);
         return webSocketSession
-                .send(notificationFlux(webSocketSession).mergeWith(heartbeatFlux(webSocketSession)))
+                .send(notificationFlux(webSocketSession, userId).mergeWith(heartbeatFlux(webSocketSession)))
                 .and(webSocketSession.receive());
     }
 }
