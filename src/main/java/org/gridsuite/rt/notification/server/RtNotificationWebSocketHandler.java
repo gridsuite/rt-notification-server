@@ -59,6 +59,7 @@ public class RtNotificationWebSocketHandler implements WebSocketHandler {
     static final String HEADER_PROCESS_TYPE = "processType";
     static final String PROCESS_TYPE_AUTO = "AUTO";
     static final String PROCESS_TYPE_MANUAL = "MANUAL";
+    static final String CONFIGURATION_MODIFICATIONS_CHANGED = "CONFIGURATION_MODIFICATIONS_CHANGED";
 
     private final ObjectMapper jacksonObjectMapper;
 
@@ -111,6 +112,9 @@ public class RtNotificationWebSocketHandler implements WebSocketHandler {
 
     private static boolean isValid(Message<String> message) {
         MessageHeaders headers = message.getHeaders();
+        if (CONFIGURATION_MODIFICATIONS_CHANGED.equals(headers.get(HEADER_UPDATE_TYPE))) {
+            return true;
+        }
         if (headers.get(HEADER_UPDATE_TYPE) == null || headers.get(HEADER_EXECUTION_ID) == null) {
             LOGGER.warn("Ignoring execution notification without '{}' or '{}' header: {}", HEADER_UPDATE_TYPE, HEADER_EXECUTION_ID, headers);
             return false;
@@ -133,7 +137,8 @@ public class RtNotificationWebSocketHandler implements WebSocketHandler {
      */
     private static boolean isVisibleBy(Message<String> message, String userId) {
         MessageHeaders headers = message.getHeaders();
-        if (PROCESS_TYPE_AUTO.equals(headers.get(HEADER_PROCESS_TYPE))) {
+        if (CONFIGURATION_MODIFICATIONS_CHANGED.equals(headers.get(HEADER_UPDATE_TYPE))
+                || PROCESS_TYPE_AUTO.equals(headers.get(HEADER_PROCESS_TYPE))) {
             return true;
         }
         return userId != null && userId.equals(headers.get(HEADER_USER_ID));
@@ -143,11 +148,13 @@ public class RtNotificationWebSocketHandler implements WebSocketHandler {
         MessageHeaders headers = message.getHeaders();
         Map<String, String> resHeaders = new HashMap<>();
         resHeaders.put(HEADER_UPDATE_TYPE, Objects.toString(headers.get(HEADER_UPDATE_TYPE)));
-        resHeaders.put(HEADER_EXECUTION_ID, Objects.toString(headers.get(HEADER_EXECUTION_ID)));
-        resHeaders.put(HEADER_PROCESS_TYPE, Objects.toString(headers.get(HEADER_PROCESS_TYPE)));
-        resHeaders.put(HEADER_USER_ID, Objects.toString(headers.get(HEADER_USER_ID)));
-        if (headers.get(HEADER_ERROR) != null) {
-            resHeaders.put(HEADER_ERROR, Objects.toString(headers.get(HEADER_ERROR)));
+        if (!CONFIGURATION_MODIFICATIONS_CHANGED.equals(headers.get(HEADER_UPDATE_TYPE))) {
+            resHeaders.put(HEADER_EXECUTION_ID, Objects.toString(headers.get(HEADER_EXECUTION_ID)));
+            resHeaders.put(HEADER_PROCESS_TYPE, Objects.toString(headers.get(HEADER_PROCESS_TYPE)));
+            resHeaders.put(HEADER_USER_ID, Objects.toString(headers.get(HEADER_USER_ID)));
+            if (headers.get(HEADER_ERROR) != null) {
+                resHeaders.put(HEADER_ERROR, Objects.toString(headers.get(HEADER_ERROR)));
+            }
         }
         try {
             return jacksonObjectMapper.writeValueAsString(Map.of("headers", resHeaders));
