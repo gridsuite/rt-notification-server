@@ -5,15 +5,16 @@
 [![MPL-2.0 License](https://img.shields.io/badge/license-MPL_2.0-blue.svg)](https://www.mozilla.org/en-US/MPL/2.0/)
 
 ## Description
-RT Notification server is the GridRT notification service. It consumes process execution notifications from RabbitMQ and exposes them to GridRT clients through a WebSocket endpoint.
+RT Notification server is the GridRT notification service. It consumes process execution and configuration notifications from RabbitMQ and exposes them to GridRT clients through a WebSocket endpoint.
 
-The notifications only tell that an execution must be reloaded: the HTTP endpoints of the snapshot refiner server remain the source of truth.
+Notifications only indicate that state must be reloaded: the HTTP endpoints of the snapshot refiner server remain the source of truth.
 
 ## Functional Scope
 
-- Consume execution notifications from the `execution-notifications` RabbitMQ destination.
+- Consume execution notifications and configuration modification notifications from the `execution-notifications` RabbitMQ destination.
 - The input binding has no consumer group: each instance gets its own anonymous queue, so every instance receives every notification and forwards it to the websockets connected to it.
 - Broadcast `AUTO` notifications to all connected WebSocket clients. Deliver `MANUAL` notifications only to sessions whose `userId` handshake header (set by the authenticated gateway) matches the notification's `userId`. Each client has its own bounded buffer: a slow or broken client is closed (status `1013`) without slowing down the others, and is expected to reconnect and reload its state.
+- Broadcast configuration modification notifications to all connected clients.
 - Send periodic WebSocket ping frames to keep client connections alive.
 
 ## Technical Stack
@@ -42,7 +43,10 @@ Messages have an empty body and the following headers:
 | `userId`      | identifier of the user who started the execution                 |
 | `processType` | `AUTO` \| `MANUAL`                                      |
 
-Messages missing `updateType`, `executionId`, supported `processType` or `userId` are ignored.
+Execution messages missing `updateType`, `executionId`, supported `processType` or `userId` are ignored.
+
+Configuration modification change messages have an empty body and only the header
+`updateType: CONFIGURATION_MODIFICATIONS_CHANGED`. They do not have execution-specific headers.
 
 ## WebSocket API
 
@@ -66,6 +70,9 @@ Each outbound text message is a JSON object with the notification headers:
 ```
 
 The `error` header is only present in `EXECUTION_FAILED` notifications.
+
+For a configuration modification change, the WebSocket message is
+`{"headers":{"updateType":"CONFIGURATION_MODIFICATIONS_CHANGED"}}`.
 
 ## Configuration
 
