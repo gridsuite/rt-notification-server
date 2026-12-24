@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
+import static org.gridsuite.rt.notification.server.RtNotificationWebSocketHandler.CONFIGURATION_MODIFICATIONS_CHANGED;
 import static org.gridsuite.rt.notification.server.RtNotificationWebSocketHandler.HEADER_ERROR;
 import static org.gridsuite.rt.notification.server.RtNotificationWebSocketHandler.HEADER_EXECUTION_ID;
 import static org.gridsuite.rt.notification.server.RtNotificationWebSocketHandler.HEADER_PROCESS_TYPE;
@@ -219,6 +220,26 @@ class RtNotificationWebSocketHandlerTest {
         assertTrue(ownerMessages.get(0).contains("manual-exec"));
         assertTrue(otherMessages.isEmpty());
         assertTrue(anonymousMessages.isEmpty());
+    }
+
+    @Test
+    void testShouldBroadcastConfigurationModificationNotification() throws Exception {
+        RtNotificationWebSocketHandler handler = new RtNotificationWebSocketHandler(objectMapper, Integer.MAX_VALUE, 10);
+        FluxSink<Message<String>> broker = connectBroker(handler);
+        List<String> firstMessages = new ArrayList<>();
+        List<String> secondMessages = new ArrayList<>();
+        Disposable first = subscribe(handler, mockSession("first", "user-1"), firstMessages);
+        Disposable second = subscribe(handler, mockSession("second", "user-2"), secondMessages);
+
+        broker.next(new GenericMessage<>(EMPTY_PAYLOAD, Map.of(
+                HEADER_UPDATE_TYPE, CONFIGURATION_MODIFICATIONS_CHANGED, "ignored", "value")));
+        first.dispose();
+        second.dispose();
+
+        assertEquals(1, firstMessages.size());
+        assertEquals(firstMessages, secondMessages);
+        assertEquals(Map.of("headers", Map.of(HEADER_UPDATE_TYPE, CONFIGURATION_MODIFICATIONS_CHANGED)),
+                objectMapper.readValue(firstMessages.get(0), Map.class));
     }
 
     @Test
